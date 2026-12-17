@@ -16,6 +16,11 @@ from the FPGA trigger for the rest of the session.
    :doc:`../manual/manual_020` for the hardware inventory (hostnames,
    IPs, MAC-bound axis assignment, actuator specs).
 
+.. note::
+
+   For the step-by-step instructions to run a coded-aperture
+   tomography scan, see :doc:`item_014`.
+
 
 How a coded-aperture scan works
 -------------------------------
