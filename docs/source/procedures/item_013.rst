@@ -55,8 +55,9 @@ features they layer on top:
   * on ``ScanStatus`` becoming ``"Scan complete"`` the piezos are disarmed
     (stray pulses between scans can't advance the buffer);
   * ``ExposureTime`` changes automatically caput a matching delay to
-    ``32idMZ1:SG:GateDly-2_DLY`` and ``32idMZ1:SG:GateDly-3_DLY``
-    (100 ns per unit, so 0.5 s = 5 000 000).
+    ``32idMZ2:SG:GateDly-2_DLY`` and ``32idMZ2:SG:GateDly-3_DLY``
+    (100 ns per unit, so 0.5 s = 5 000 000). The softGlue prefix can be
+    changed with ``--fpga-prefix`` (default ``32idMZ2:SG:``).
 
 - **Release notes**: `32id-procedures CHANGELOG
   <https://github.com/xray-imaging/32id-procedures/blob/main/CHANGELOG.md>`__
@@ -117,7 +118,7 @@ Preconditions
   the stage is mis-aligned the random walk will produce nonsense
   aperture positions even though the script runs cleanly.
 - **Softglue GateDly delays are set for the current exposure time.**
-  ``32idMZ1:SG:GateDly-2_DLY`` and ``32idMZ1:SG:GateDly-3_DLY``
+  ``32idMZ2:SG:GateDly-2_DLY`` and ``32idMZ2:SG:GateDly-3_DLY``
   should be set so each per-axis piezo step pulse arrives after the
   camera has finished integrating the frame (typically 5 ms delay
   for a standard exposure — ``DLY = 50000`` in 10 MHz clock cycles).
@@ -312,8 +313,8 @@ Failure modes
        piezo positions during fly-scan
      - Two likely causes. **(a)** The FPGA-output-to-NV200D-TRG-IN
        cable mapping may be wrong. Documented mapping:
-       X → ``FPGA out2`` → ``32idMZ1:SG:GateDly-2_DLY``, Y →
-       ``FPGA out3`` → ``32idMZ1:SG:GateDly-3_DLY`` (see the *FPGA
+       X → ``FPGA out2`` → ``32idMZ2:SG:GateDly-2_DLY``, Y →
+       ``FPGA out3`` → ``32idMZ2:SG:GateDly-3_DLY`` (see the *FPGA
        trigger* field in the NV200D block of
        :doc:`../manual/manual_020`). Verify the physical coax runs
        at the softGlueZynq patch panel match. **(b)** The GateDly

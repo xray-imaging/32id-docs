@@ -127,17 +127,23 @@ Coded aperture (Jena NV200D piezo)
    =====  ================================================  ============  ===============================
    Axis   NV200D host (TRG IN)                              FPGA out      softGlue delay PV
    =====  ================================================  ============  ===============================
-   X      ``piexo3.xray.aps.anl.gov`` (``10.54.102.8``)     ``out2``      ``32idMZ1:SG:GateDly-2_DLY``
-   Y      ``piexo4.xray.aps.anl.gov`` (``10.54.102.46``)    ``out3``      ``32idMZ1:SG:GateDly-3_DLY``
+   X      ``piexo3.xray.aps.anl.gov`` (``10.54.102.8``)     ``out2``      ``32idMZ2:SG:GateDly-2_DLY``
+   Y      ``piexo4.xray.aps.anl.gov`` (``10.54.102.46``)    ``out3``      ``32idMZ2:SG:GateDly-3_DLY``
    =====  ================================================  ============  ===============================
 
    Delay units are 10 MHz clock cycles (100 ns / count); set to
-   detector exposure time + safety margin. The ``32idMZ1:``
+   detector exposure time + safety margin. The ``32idMZ2:``
    softGlueZynq prefix is confirmed against the IOC's own startup
    configuration at
-   ``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ1/iocBoot/ioc32idMZ1/st.cmd``
-   (``epicsEnvSet("PREFIX", "32idMZ1:")``) and verified on the
-   beamline 2026-07-28.
+   ``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ2/iocBoot/ioc32idMZ2/st.cmd``
+   (``epicsEnvSet("PREFIX", "32idMZ2:")``) and verified on the
+   beamline 2026-12-16. Until that date the board was ``32idMZ1``
+   (verified 2026-07-28); see the softGlue section below.
+:Coarse stages: The piezo flexure sits on two motorized X-Y stages,
+   ``32idb:m25`` (X) and ``32idb:m26`` (Y), used for rough positioning
+   of the coded aperture. Their motor descriptions still read
+   ``Furnace_X`` / ``Furnace_Y`` from an earlier use; they are not a
+   furnace.
 :Programming procedure: Triggered-step buffer programming. Up to **1024
    positions** (onboard arbitrary-waveform-generator buffer maximum) are
    pre-loaded into each controller; the default is 256 per axis.
@@ -178,7 +184,7 @@ Coded aperture (Jena NV200D piezo)
 Softglue configuration for the coded-aperture fly-scan
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-The softGlueZynq FPGA on ``32idMZ1:SG:`` implements the complete
+The softGlueZynq FPGA on ``32idMZ2:SG:`` implements the complete
 trigger chain for coded-aperture fly-scans, from the raw PSO
 position pulses out of the Aerotech controller through to the two
 per-axis piezo step pulses. All of the blocks below live on the
@@ -195,17 +201,56 @@ Hardware identity (MicroZed carrier):
      - Value
      - Notes
    * - IP
-     - ``10.54.102.17``
+     - ``10.54.102.27``
      - 32-ID private subnet
    * - Hostname
-     - ``mz-32id01``
-     - TXM softGlue MicroZed
+     - ``mz-32id02``
+     - softGlue MicroZed shared by the TXM and the Projection Microscope
    * - MAC
-     - ``00:19:B3:02:14:F5``
+     - ``00:19:B3:02:14:F6``
      - Bound to this unit
    * - IOC dir
-     - ``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ1/``
-     - Start with ``./start_epics_32idMZ1``
+     - ``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ2/``
+     - Start with ``./start_epics_32idMZ2``
+
+.. note::
+
+   **Board swap, 2026-12-16.** The original TXM softGlue board
+   ``32idMZ1`` (``mz-32id01``, ``10.54.102.17``, MAC
+   ``00:19:B3:02:14:F5``) failed: its PVs stopped answering, and its
+   IOC log was last written on 2026-07-27. It was replaced by
+   ``32idMZ2``, which is now shared by the TXM and the Projection
+   Microscope.
+
+   ``32idMZ2`` came up with an empty configuration. The TXM wiring
+   was restored from ``32idMZ1``'s last autosave (2026-08-04), all
+   46 settings that differed, with
+   ``~/claude/coded/mz2_restore_softglue.sh``. Run on ``txm4`` or
+   ``maxwell``; it writes every setting and reads each one back. A copy of the
+   ``32idMZ1`` autosave file is kept at
+   ``~/claude/coded-aperture/32idMZ1_auto_settings_20260804.sav``.
+   The restored wiring is also saved as the named softGlue
+   configuration ``32id_coded`` (configMenu slot 10, file
+   ``autosave/SG_32id_coded.cfg`` in the ``32idMZ2`` IOC directory).
+   It can be reloaded from the softGlue config menu. Its save status
+   reads ``Failure`` because three channels (``DnCntr-3_PRESET``,
+   ``DnCntr-4_PRESET``, ``DivByN-4_N``) do not exist in this firmware.
+   This is harmless, and the vendor's ``SG_clear.cfg`` shows the same.
+   The named configuration does **not** include the six
+   ``memPulseSeq`` settings, because its request file
+   (``softGlue_BCDALAB_settings.req``) omits them. After loading it,
+   or after any board swap, run the restore script, which is the
+   complete record.
+
+   Autosave gap: ``memPulseSeq_OUT_Signal`` (``trig``) is not in the
+   softGlueZynq autosave request file, so it comes back empty after
+   every reboot of the board. The restore script also sets it.
+   Without it, interlaced triggering (``MUX2-1_SEL = 1``) produces no
+   camera triggers. Regular fly-scans use ``SEL = 0`` (PSO direct) and
+   are unaffected either way. Only the FPGA/interlaced tomoscan class
+   switches the MUX: to 1 in ``begin_scan``, back to 0 in
+   ``end_scan``. After an aborted interlaced scan, check
+   ``caget 32idMZ2:SG:MUX2-1_SEL_Signal`` reads 0 before a regular scan.
 
 **Trigger chain overview** (in order along the signal path):
 
@@ -221,14 +266,18 @@ selection from a memory table pre-loaded via
 <https://github.com/decarlof/interlaced/blob/main/fpga/macros_ILF.py>`__
 (e.g. ``m.write_PSO_array([0, 2, 4, 6])`` triggers only on PSO edges
 0, 2, 4, 6). A deployed copy of the same file lives at
-``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ1/32idMZ1App/op/python/macros_ILF.py``.
+``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ2/32idMZ2App/op/python/macros_ILF.py``.
+
+The screenshots in this section were taken on the former
+``32idMZ1`` board. The block wiring on ``32idMZ2`` is identical; only
+the PV prefix in the title bar differs.
 
 .. figure:: ../img/softglue_004.png
    :width: 480px
    :align: center
    :alt: memPulseSeq block
 
-   ``memPulseSeq`` block on ``32idMZ1:SG:``. Inputs: ``PSO`` on
+   ``memPulseSeq`` block (shown on the former ``32idMZ1:SG:``). Inputs: ``PSO`` on
    ``IN``, ``enable`` on ``OUTEN``; N = 2400 (buffer depth).
    Output goes to the ``trig`` signal, which is then fed into
    ``GateDly-1``.
@@ -285,8 +334,8 @@ Adjust ``DLY`` when the exposure time changes:
 
 PVs (set from the caQtDM Gate&Delay page or with ``caput``):
 
-- ``32idMZ1:SG:GateDly-2_DLY`` and ``32idMZ1:SG:GateDly-2_WIDTH`` (X)
-- ``32idMZ1:SG:GateDly-3_DLY`` and ``32idMZ1:SG:GateDly-3_WIDTH`` (Y)
+- ``32idMZ2:SG:GateDly-2_DLY`` and ``32idMZ2:SG:GateDly-2_WIDTH`` (X)
+- ``32idMZ2:SG:GateDly-3_DLY`` and ``32idMZ2:SG:GateDly-3_WIDTH`` (Y)
 
 Pulse-count verification
 ^^^^^^^^^^^^^^^^^^^^^^^^
@@ -300,7 +349,7 @@ that both axes are stepping in lock-step with the camera:
    :align: center
    :alt: 32-ID softGlueZynqAll showing UpCntr-3 and UpCntr-4
 
-   ``softGlueZynqAll.adl`` on ``32idMZ1:SG:``. Right column,
+   ``softGlueZynqAll.adl`` (shown on the former ``32idMZ1:SG:``). Right column,
    top-to-bottom: ``UpCntr-1`` counts ``PSO`` (master pulse
    count), ``UpCntr-2`` counts ``trigILF`` (interlaced-trigger
    subset), ``UpCntr-3`` counts ``JenaX`` (X piezo pulse count),
@@ -322,44 +371,21 @@ number, and axis are all consistent — same convention as 2-BM.
    IOC runs on the MicroZed and auto-starts at boot; the caQtDM
    interface is opened from ``arcturus`` via ``./start_caQtDM_2bmbMZ1``.
    At 32-ID the caQtDM interface runs on ``txm4`` against the
-   ``32idMZ1:`` IOC (deployed under
-   ``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ1/``); launch
-   scripts are ``./start_epics_32idMZ1`` and
-   ``./start_caQtDM_32idMZ1``. The FPGA firmware and block layout
+   ``32idMZ2:`` IOC (deployed under
+   ``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ2/``); launch
+   scripts are ``./start_epics_32idMZ2`` and
+   ``./start_caQtDM_32idMZ2``. The FPGA firmware and block layout
    are otherwise identical between the two beamlines.
 
 
-Projection Microscope softGlue (32idMZ2)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Projection Microscope softGlue (32idMZ2, shared)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Second softGlueZynq MicroZed at 32-ID, dedicated to the Projection
-Microscope instrument (distinct from the TXM softGlue at
-``32idMZ1:`` documented above). Stub entry — expand when this
-instrument's trigger chain is documented in detail.
-
-Hardware identity (MicroZed carrier):
-
-.. list-table::
-   :header-rows: 1
-   :widths: 20 45 35
-
-   * - Field
-     - Value
-     - Notes
-   * - IP
-     - ``10.54.102.27``
-     - 32-ID private subnet
-   * - Hostname
-     - ``mz-32id02``
-     - Projection Microscope softGlue MicroZed
-   * - MAC
-     - ``00:19:B3:02:14:F6``
-     - Bound to this unit
-   * - IOC dir
-     - ``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ2/``
-     - EPICS prefix ``32idMZ2:``
-
-Interlaced-trigger helper (deployed copy of the same
-``macros_ILF.py`` from `decarlof/interlaced
-<https://github.com/decarlof/interlaced/blob/main/fpga/macros_ILF.py>`__):
-``/net/s32dserv/xorApps/epics/synApps_MZ/ioc/32idMZ2/32idMZ2App/op/python/macros_ILF.py``.
+Since 2026-12-16 the Projection Microscope shares the ``32idMZ2``
+board with the TXM (hardware identity in the table above). The TXM
+coded-aperture wiring documented above occupies ``FI1``, ``FO1`` to
+``FO3``, ``MUX2-1``, ``GateDly-1`` to ``GateDly-3``, ``UpCntr-1`` to
+``UpCntr-4``, ``DivByN-1``, ``BUFFER-1`` / ``BUFFER-2`` and
+``memPulseSeq``. Changing any of them for the Projection Microscope
+breaks the TXM camera and piezo triggers. Stub entry — expand when
+this instrument's trigger chain is documented in detail.

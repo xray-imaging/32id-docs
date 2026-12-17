@@ -10,19 +10,37 @@ now driven from an EPICS IOC (``JenaNV200D``) running on ``txm4`` as
 ``usertxm``, and are integrated with the FPGA trigger for triggered-step
 tomography acquisitions.
 
+The two are used in turn, never together: the EPICS IOC and its MEDM
+screen for manual positioning between scans, and the
+``nv200_trigger_step_tomoscan.py`` script (see `Triggered step mode`_)
+for coded-aperture scans.
+
 EPICS IOC startup
 =================
 
 The IOC runs on ``txm4`` under procServ (in a detached ``screen``
 session named ``JenaNV200D``). Start / stop via the wrapper scripts::
 
-  (base) usertxm@txm4 ~ $ ~/scripts/JenaNV200D_IOC.sh        # start
-  (base) usertxm@txm4 ~ $ ~/scripts/JenaNV200D_IOC_stop.sh   # stop
+  (base) usertxm@txm4 ~ $ ~/scripts/JenaNV200D_IOC.sh           # (re)start + attach console
+  (base) usertxm@txm4 ~ $ ~/scripts/JenaNV200D_IOC_console.sh   # attach console only
+  (base) usertxm@txm4 ~ $ ~/scripts/JenaNV200D_IOC_stop.sh      # stop
 
 Under the hood each wrapper does ``ssh usertxm@txm4`` then invokes
-``JenaNV200D.pl start`` / ``stop``::
+``JenaNV200D.pl stop`` / ``start`` / ``console`` / ``status``::
 
   /net/s32dserv/xorApps/epics/synApps_6_3/ioc/JenaNV200D/iocBoot/iocJenaNV200D/softioc/JenaNV200D.pl
+
+``JenaNV200D.pl start`` runs the IOC in a detached ``screen`` session
+and returns immediately, so ``JenaNV200D_IOC.sh`` attaches the IOC
+console right after starting it (``JenaNV200D.pl console``, i.e.
+``screen -x JenaNV200D``). From a desktop session the console opens in
+a new ``gnome-terminal`` tab. Over plain ``ssh`` (e.g. from
+``maxwell``) it opens in the current terminal.
+
+.. warning::
+
+   In the IOC console, press **Ctrl-A then D** to detach and leave the
+   IOC running. Typing ``exit`` at the ``epics>`` prompt stops the IOC.
 
 The IOC can also be started and stopped from the **iocs_start** MEDM
 screen (row ``Jena NV200D IOC`` at the bottom). Launch that screen with::
@@ -40,9 +58,9 @@ the IOC is up (watches ``JenaNV200D:jena1:twv.VAL``).
    iocs_start control screen at 32-ID, showing the ``Jena NV200D IOC``
    entry with start/stop buttons and status indicator.
 
-To attach to the running IOC console::
+To attach to the running IOC console later (detach with Ctrl-A then D)::
 
-  (base) usertxm@txm4 ~ $ screen -r JenaNV200D
+  (base) usertxm@txm4 ~ $ ~/scripts/JenaNV200D_IOC_console.sh
 
 Console log:
 ``/net/s32dserv/xorApps/epics/synApps_6_3/ioc/JenaNV200D/iocBoot/iocJenaNV200D/softioc/logs/iocConsole/``.
@@ -102,22 +120,56 @@ Launch the Jena NV200D control panel with::
 
   (base) usertxm@txm4 ~ $ ~/scripts/start_jena200D
 
+or, equivalently, from ``maxwell`` (``ssh -X maxwell``).
+
+.. warning::
+
+   Start MEDM from a host on the 32-ID private subnet (``txm4``,
+   ``maxwell``). The IOC runs on ``txm4`` (``10.54.102.x``); from
+   ``txmthree`` (``164.54.102.x``) Channel Access cannot reach it and
+   every widget on the screen stays white (disconnected), even though
+   the IOC is running fine.
+
 The panel loads the local ``JenaNV200D.adl`` (copied from the 2-BM
 support install) with the 32-ID macros::
 
   P=JenaNV200D:, M1=jena1:, M2=jena2:, P1=32idb:, M20=m25, M21=m26
 
-Both channels are in closed loop by default (``JenaNV200D:jena1:cl``,
+Top half, one column per piezo (``jena1`` = X, ``jena2`` = Y):
+position readback (``read``), setpoint (``write``), tweak step with
+``<`` / ``>`` buttons, closed-loop ``Off`` / ``On`` switch (``cl``),
+``asynRecord`` debug button, and the readback scan rate. Both channels
+are in closed loop by default (``JenaNV200D:jena1:cl``,
 ``JenaNV200D:jena2:cl`` = ``On``). Setpoint and readback are in µm
 over the 0–100 µm stroke.
+
+Bottom half: the coarse X-Y stages installed under the Jena piezo,
+used for rough positioning of the coded aperture: ``32idb:m25`` (X)
+and ``32idb:m26`` (Y), with the standard motor controls.
+
+.. note::
+
+   On screen these two motors are labelled ``Furnace_X`` /
+   ``Furnace_Y``. That is an outdated motor description (``.DESC``),
+   not a furnace: both are the coarse aperture stages.
 
 .. figure:: img/nv200_medm.png
    :width: 256px
    :align: center
    :alt: nv200_medm
 
-   Jena NV200D MEDM control screen showing both axes in closed-loop
-   mode.
+   Jena NV200D MEDM control screen (2026-12-16, from ``maxwell``): both
+   piezo axes in closed loop at about 0 µm, with the coarse X-Y
+   aperture stages (``32idb:m25`` / ``m26``, mislabelled
+   ``Furnace_X`` / ``Furnace_Y``) below.
+
+.. note::
+
+   Right after the IOC starts, the setpoint fields show the last
+   autosaved values (e.g. 50 / 20 µm) while the readback shows where
+   the piezos actually are. Autosave restores the number on screen but
+   does not send it to the controller. The piezos only move on the
+   next write or tweak.
 
 
 caqtdm interface
@@ -138,8 +190,15 @@ signals are routed to **FPGA out2** and **out3** respectively.
 The delay before each pulse is set via two softGlue PVs (units:
 number of 10 MHz clock cycles, i.e. 100 ns per unit)::
 
-  32idMZ1:SG:GateDly-2_DLY    # X axis delay
-  32idMZ1:SG:GateDly-3_DLY    # Y axis delay
+  32idMZ2:SG:GateDly-2_DLY    # X axis delay
+  32idMZ2:SG:GateDly-3_DLY    # Y axis delay
+
+.. note::
+
+   Since 2026-12-16 the softGlue board is ``32idMZ2`` (``mz-32id02``,
+   ``10.54.102.27``), shared with the Projection Microscope. The
+   previous TXM board ``32idMZ1`` failed. See :doc:`manual_020` for
+   the swap and how the wiring was restored.
 
 Set the DLY field to the detector exposure time plus a safety margin
 (e.g. 0.5 s exposure → ``5000000``). The ``nv200_trigger_step_tomoscan.py``
@@ -201,11 +260,12 @@ clean shutdown that restores serial-driven closed-loop):
     both piezos are disarmed via ``wg.stop()`` so stray trigger
     pulses between scans can't advance the buffer.
   * ``<prefix>ExposureTime`` — on any change, both
-    ``32idMZ1:SG:GateDly-2_DLY`` / ``-3_DLY`` are caput'd to the
+    ``<fpga-prefix>GateDly-2_DLY`` / ``-3_DLY`` are caput'd to the
     matching count of 100 ns units (0.5 s → 5 000 000).
 
   ``<prefix>`` defaults to ``32id:TomoScan:`` and can be overridden
-  with ``--tomoscan-prefix``.
+  with ``--tomoscan-prefix``. ``<fpga-prefix>`` defaults to
+  ``32idMZ2:SG:`` and can be overridden with ``--fpga-prefix``.
 
 Running
 -------
@@ -227,6 +287,15 @@ for the full parameter table):
   ``_tomoscan`` variants only)
 - ``--tomoscan-prefix PREFIX`` — override the tomoscan PV prefix
   (``_tomoscan`` variant only; default ``32id:TomoScan:``)
+- ``--fpga-prefix PREFIX`` — override the softGlue PV prefix used for
+  the two GateDly delays (``_tomoscan`` variant only; default
+  ``32idMZ2:SG:``)
+
+.. warning::
+
+   Leave the terminal alone once the script prints ``Press Enter to
+   stop...``. Any pending newline stops it immediately, e.g. an extra
+   blank line pasted along with the command.
 
 Example output (``_tomoscan`` variant)::
 
@@ -248,7 +317,7 @@ Example output (``_tomoscan`` variant)::
     Running. 256 positions loaded. Current position: 0.000 µm
   Positions saved to positions_x_20260804-201822.txt and positions_y_20260804-201822.txt
   Subscribed to 32id:TomoScan:StartScan (current value: 0)
-  [delay] exposure=0.500000 s -> 32idMZ1:SG:GateDly-2_DLY = 32idMZ1:SG:GateDly-3_DLY = 5000000 units
+  [delay] exposure=0.500000 s -> 32idMZ2:SG:GateDly-2_DLY = 32idMZ2:SG:GateDly-3_DLY = 5000000 units
   Subscribed to 32id:TomoScan:ExposureTime (current value: 0.5 s)
   Subscribed to 32id:TomoScan:ScanStatus (current value: "Scan complete")
 
