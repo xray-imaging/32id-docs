@@ -141,12 +141,17 @@ never covered a scan.
 
 .. note::
 
-   ``tomoscan/tomoscan_coded_32id.py`` in the tomoscan repo was an
-   attempt to do all of this inside tomoscan, including writing the
-   positions into the HDF file. It has not been used in production and
-   does not match the hardware: it writes ``GateDly-3`` / ``GateDly-4``
-   instead of ``GateDly-2`` / ``GateDly-3``, in units ten times too
-   small, and still assumes ``32idMZ1``. Use the side script above.
+   ``tomoscan/tomoscan_coded_32id.py`` in the tomoscan repo
+   (``TomoScanCODED32ID``, IOC ``32id:TomoScanCODED:``) does all of this
+   inside tomoscan and writes the positions per projection into the HDF
+   file, at ``/instrument/coded_aperture/x`` and ``/y``. On 2026-12-16 it
+   was corrected to match this procedure: ``GateDly-2`` / ``GateDly-3``,
+   100 ns units, ``32idMZ2``, positions over the actuator stroke, and
+   serial control restored at the end of each scan. It draws new random
+   positions for every scan. It has **not yet been run on the
+   beamline**; until it has, the side script above is the production
+   path. Never run both at once: each NV200D accepts one Telnet
+   connection.
 
 
 Name
