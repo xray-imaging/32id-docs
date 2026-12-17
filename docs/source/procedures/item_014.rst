@@ -89,15 +89,65 @@ Preconditions
 - **Work on ``maxwell`` or ``txm4``.** The piezos, the softGlue board
   and the tomoscan PVs are on the 32-ID private subnet, which
   ``txmthree`` cannot reach.
-- **Method B only:** the tomoscan server must run in a conda env that
-  has both ``tomoscan`` and ``nv200``. As of 2026-12-16 no env does.
-  ``nv200`` requires Python ≥ 3.12, and the ``tomoscan`` env is Python
-  3.11, so ``pip install nv200`` there fails with ``No matching
-  distribution found``. A Python 3.12 env with tomoscan and its
-  dependencies (``pyepics``, ``h5py``, ``pvapy``) plus ``nv200`` is
-  needed first. After any change to the tomoscan source, run
-  ``pip install .`` in ``~/epics/synApps/support/tomoscan`` in that env,
-  because tomoscan is not an editable install.
+- **Method B only:** the tomoscan server runs in the dedicated conda
+  env ``tomoscan-coded``, not in the regular ``tomoscan`` env. See
+  `The tomoscan-coded conda env`_ below.
+
+
+The tomoscan-coded conda env
+----------------------------
+
+``TomoScanCODED32ID`` imports both ``tomoscan`` and the ``nv200``
+library, and ``nv200`` requires Python ≥ 3.12. The regular ``tomoscan``
+env, used by every other 32-ID tomoscan server, is Python 3.11, so
+``pip install nv200`` there fails with ``No matching distribution
+found``. Rather than upgrade that production env, Method B uses its own
+env, ``tomoscan-coded``
+(``/home/beams/USERTXM/conda/anaconda/envs/tomoscan-coded``). It was
+created on 2026-12-16 with:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Package
+     - Version
+   * - Python
+     - 3.12.16
+   * - tomoscan
+     - 0.1, installed from ``~/epics/synApps/support/tomoscan``
+   * - nv200
+     - 1.7.0 (the ``nv200`` env used by Method A has 1.6.0; every call
+       the class makes was checked to exist unchanged in 1.7.0)
+   * - pvapy
+     - 5.6.0
+   * - pyepics
+     - 3.5.10
+   * - h5py
+     - 3.16.0
+   * - numpy
+     - 2.5.5
+   * - pymsgbox
+     - 2.0.1
+
+To recreate it, run on ``txmthree``, because conda and pip need the
+internet, which ``txm4`` and ``maxwell`` cannot reach::
+
+    (base) usertxm@txmthree ~ $ conda create -n tomoscan-coded -c conda-forge python=3.12 numpy pyepics h5py pymsgbox pip
+    (base) usertxm@txmthree ~ $ conda activate tomoscan-coded
+    (tomoscan-coded) usertxm@txmthree ~ $ pip install pvapy nv200
+    (tomoscan-coded) usertxm@txmthree ~ $ cd ~/epics/synApps/support/tomoscan
+    (tomoscan-coded) usertxm@txmthree .../tomoscan $ pip install .
+
+The env lives in the shared home, so once created it works on ``txm4``
+and ``maxwell`` too. Check it with::
+
+    (tomoscan-coded) usertxm@txm4 ~ $ python -c "import tomoscan.tomoscan_coded_32id"
+
+tomoscan is not an editable install. After any change to the tomoscan
+source, including a ``git pull``, repeat the last command
+(``pip install .``) **in this env** before restarting the server.
+Installing into the ``tomoscan`` env does not update this one.
 
 
 To run — Method A (side script, production)
@@ -133,9 +183,14 @@ server, so neither touches the piezos or the PSO. Then start the CODED
 IOC, its tomoscan server and its screen from
 ``~/epics/synApps/support/tomoscan/iocBoot/iocTomoScanCODED_32ID``::
 
-    usertxm@txm4 .../iocTomoScanCODED_32ID $ ./start_IOC                              # EPICS IOC, 32id:TomoScanCODED:
-    (<py3.12 env>) usertxm@txm4 .../iocTomoScanCODED_32ID $ python -i start_tomoscan.py    # Python server
-    usertxm@txm4 .../iocTomoScanCODED_32ID $ ./start_medm                             # control screen
+    usertxm@txm4 .../iocTomoScanCODED_32ID $ ./start_IOC                    # EPICS IOC, 32id:TomoScanCODED:
+    usertxm@txm4 .../iocTomoScanCODED_32ID $ conda activate tomoscan-coded
+    (tomoscan-coded) usertxm@txm4 .../iocTomoScanCODED_32ID $ python -i start_tomoscan.py   # Python server
+    usertxm@txm4 .../iocTomoScanCODED_32ID $ ./start_medm                   # control screen
+
+The Python server must run in ``tomoscan-coded``; in the regular
+``tomoscan`` env it stops at ``ModuleNotFoundError: No module named
+'nv200'``.
 
 Run scans from that screen as usual. For every scan the class sets the
 two delays from the exposure, draws 1024 new random positions over each
@@ -298,8 +353,12 @@ Failure modes
        written.
    * - Method B: ``ModuleNotFoundError: No module named 'nv200'`` when
        starting ``start_tomoscan.py``.
-     - The server was started in an env without ``nv200``, e.g. the
-       Python 3.11 ``tomoscan`` env. See Preconditions.
+     - The server was started in the regular Python 3.11 ``tomoscan``
+       env. Start it in ``tomoscan-coded``; see
+       `The tomoscan-coded conda env`_.
+   * - Method B: a fix pulled into the tomoscan repo has no effect.
+     - ``pip install .`` was run in the ``tomoscan`` env only. Run it
+       in ``tomoscan-coded`` too, then restart the server.
    * - The ``JenaNV200D`` MEDM screen is all white.
      - It was started on ``txmthree``. Start it on ``txm4`` or
        ``maxwell``.
