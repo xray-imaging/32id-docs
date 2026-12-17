@@ -32,6 +32,15 @@ Current procedures
   ``CodedApertureFineDrive_X`` / ``_Y`` Assets and the coded-
   aperture XY flexure stage on the cora side.
 
+- :doc:`procedures/item_014` —
+  ``coded_aperture_tomo_scan``. Runs a fly-scan tomography with the
+  coded aperture stepping to a new random position for every
+  projection. Method A (production): ``nv200_trigger_step_tomoscan.py``
+  alongside the ordinary ``32id:TomoScan``. Method B (untested): the
+  ``TomoScanCODED32ID`` IOC ``32id:TomoScanCODED:``, which writes the
+  positions into the HDF file. Preconditions, step list, failure modes,
+  and where the positions of each scan are recorded.
+
 
 .. toctree::
    :glob:

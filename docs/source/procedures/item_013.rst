@@ -16,6 +16,148 @@ from the FPGA trigger for the rest of the session.
    :doc:`../manual/manual_020` for the hardware inventory (hostnames,
    IPs, MAC-bound axis assignment, actuator specs).
 
+.. note::
+
+   For the step-by-step instructions to run a coded-aperture
+   tomography scan, see :doc:`item_014`.
+
+
+How a coded-aperture scan works
+-------------------------------
+
+A coded-aperture tomography scan uses **two independent programs**:
+
+1. ``nv200_trigger_step_tomoscan.py`` (``nv200`` conda env) loads a list
+   of random positions into each NV200D and leaves both controllers
+   waiting for trigger pulses. The ``JenaNV200D`` EPICS IOC must be
+   stopped while it runs.
+2. The normal ``32id:TomoScan`` (``TomoScan32ID``) runs ordinary fly
+   scans. It has no knowledge of the coded aperture.
+
+The aperture moves are timed by wiring on the softGlue FPGA
+(``32idMZ2:SG:``), not by software. The PSO pulse that triggers each
+camera exposure is also split off, delayed by exactly the exposure
+time, and sent to both piezo controllers::
+
+    Aerotech PSO ─► FI1 ─► MUX2-1 (SEL=0) ─► outTrig ─┬─► FO1 ─► camera trigger
+                                                      ├─► GateDly-2 (delay = exposure) ─► JenaX ─► FO2 ─► X piezo TRG IN
+                                                      └─► GateDly-3 (delay = exposure) ─► JenaY ─► FO3 ─► Y piezo TRG IN
+
+Each step therefore starts the moment the exposure ends, during the
+camera readout, and the aperture is stationary for the whole exposure.
+Projection *k* of a scan is taken at ``positions[k]``. Dark and flat
+fields are collected in internal trigger mode, without PSO pulses, so
+the aperture stays where it is for them. A different flat-field
+exposure (``DifferentFlatExposure``) therefore has no effect on the
+delays. The delay is in
+10 MHz clock cycles, 100 ns per count, so a 1 s exposure gives
+``10000000``. The script sets both delays; no manual setting is needed.
+
+When the script reads the tomoscan PVs
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Not just at startup. The script holds a Channel Access monitor on each
+of the three PVs for as long as it runs, so every change takes effect
+within milliseconds:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 28 72
+
+   * - PV
+     - What the script does
+   * - ``32id:TomoScan:ExposureTime``
+     - Read once at startup, then on **every change**: both
+       ``GateDly-2_DLY`` and ``GateDly-3_DLY`` are rewritten and a
+       ``[delay]`` line is printed. Changing the exposure between
+       scans, with the script left running, is safe. The ``[delay]``
+       line appears twice at startup: once for the initial read, once
+       when the monitor connects.
+   * - ``32id:TomoScan:StartScan``
+     - On every 0 → 1 (each press of Start): both piezos are re-armed
+       at index 0, so every scan begins at ``positions[0]`` and uses the
+       same list in the same order.
+   * - ``32id:TomoScan:ScanStatus``
+     - On ``"Scan complete"``: both waveform generators are stopped, so
+       stray pulses between scans cannot advance the list.
+
+Things to watch:
+
+- The script only reacts to *changes* of ``ExposureTime``. If anything
+  else rewrites the two GateDly delays while the script is running, it
+  does not put them back until the exposure changes again. That
+  includes reloading a softGlue configuration, and running
+  ``~/claude/coded/mz2_restore_softglue.sh``, which sets them to
+  ``5000000`` (0.5 s). After either, restart the script or touch
+  ``ExposureTime``. Check with
+  ``caget 32idMZ2:SG:GateDly-2_DLY 32idMZ2:SG:GateDly-3_DLY``.
+- The delay equals the exposure exactly, with no margin. The step
+  happens in the gap between the end of one exposure and the next
+  trigger, and the move must settle within that gap. With very short
+  exposures or fast camera modes, a long random jump (up to 100 µm)
+  may still be settling when the next frame starts.
+- Each controller holds at most 1024 positions. Scans with more
+  projections than ``--n`` repeat the list from the start.
+- **The aperture positions are not written to the HDF file.** See
+  `Finding the positions for a scan`_.
+
+Finding the positions for a scan
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+Each run of the script writes a ``positions_x_<timestamp>.txt`` /
+``positions_y_<timestamp>.txt`` pair at startup, in the directory it
+was started from (normally
+``~/conda/32id-procedures-decarlof/procedures/``). The format is a
+``#`` header line, then one position in µm per line. Every scan made
+during that run uses the same list in the same order, so projection
+*k* of any of those scans is at line *k* of both files. A scan with
+more projections than ``--n`` repeats the list from the top.
+
+The script also appends to ``coded_aperture_scans.log`` in the same
+directory. It is tab-separated, one event per line:
+
+.. code-block:: text
+
+    2026-12-16T19:02:11  script_start  positions_x=/home/.../positions_x_20261216-190211.txt  positions_y=...  n=1024  random=True  range_max=100.0  ...
+    2026-12-16T19:05:40  scan_start    positions=20261216-190211
+    2026-12-16T19:21:03  scan_end      status=Scan_complete  file=/gdata/dm/32ID/.../sample_043.h5  projections=901  captured=...  exposure=1.0  positions=20261216-190211  n=1024  wraps=False
+    2026-12-16T19:40:00  script_stop   positions=20261216-190211
+
+To find the positions for an HDF file, search the log for its name.
+The ``positions=`` field of that ``scan_end`` line is the timestamp of
+the matching pair::
+
+    grep sample_043.h5 ~/conda/32id-procedures-decarlof/procedures/coded_aperture_scans.log
+
+A scan with no ``scan_end`` line in the log was not taken with the
+piezos running, so it has no aperture positions. ``scan_end`` is
+written for aborted scans too, because tomoscan's ``end_scan()`` runs
+for every scan. ``captured`` is the file plugin's
+``NumCaptured_RBV`` at the end of the scan. Compare it with
+``projections`` as a hint that a scan ran short, but it has not yet
+been verified to count the projections only.
+
+Scans made before this log existed (all of them up to 2026-12-16)
+can only be matched by time: use the newest pair whose timestamp is
+before the scan's start time. This is unreliable, because nothing
+records when the script was stopped. For example, the two pairs from
+2026-12-16 afternoon (``171419``, ``174306``) belong to runs that
+never covered a scan.
+
+.. note::
+
+   ``tomoscan/tomoscan_coded_32id.py`` in the tomoscan repo
+   (``TomoScanCODED32ID``, IOC ``32id:TomoScanCODED:``) does all of this
+   inside tomoscan and writes the positions per projection into the HDF
+   file, at ``/instrument/coded_aperture/x`` and ``/y``. On 2026-12-16 it
+   was corrected to match this procedure: ``GateDly-2`` / ``GateDly-3``,
+   100 ns units, ``32idMZ2``, positions over the actuator stroke, and
+   serial control restored at the end of each scan. It draws new random
+   positions for every scan. It has **not yet been run on the
+   beamline**; until it has, the side script above is the production
+   path. Never run both at once: each NV200D accepts one Telnet
+   connection.
+
 
 Name
 ----
@@ -55,8 +197,9 @@ features they layer on top:
   * on ``ScanStatus`` becoming ``"Scan complete"`` the piezos are disarmed
     (stray pulses between scans can't advance the buffer);
   * ``ExposureTime`` changes automatically caput a matching delay to
-    ``32idMZ1:SG:GateDly-2_DLY`` and ``32idMZ1:SG:GateDly-3_DLY``
-    (100 ns per unit, so 0.5 s = 5 000 000).
+    ``32idMZ2:SG:GateDly-2_DLY`` and ``32idMZ2:SG:GateDly-3_DLY``
+    (100 ns per unit, so 0.5 s = 5 000 000). The softGlue prefix can be
+    changed with ``--fpga-prefix`` (default ``32idMZ2:SG:``).
 
 - **Release notes**: `32id-procedures CHANGELOG
   <https://github.com/xray-imaging/32id-procedures/blob/main/CHANGELOG.md>`__
@@ -117,7 +260,7 @@ Preconditions
   the stage is mis-aligned the random walk will produce nonsense
   aperture positions even though the script runs cleanly.
 - **Softglue GateDly delays are set for the current exposure time.**
-  ``32idMZ1:SG:GateDly-2_DLY`` and ``32idMZ1:SG:GateDly-3_DLY``
+  ``32idMZ2:SG:GateDly-2_DLY`` and ``32idMZ2:SG:GateDly-3_DLY``
   should be set so each per-axis piezo step pulse arrives after the
   camera has finished integrating the frame (typically 5 ms delay
   for a standard exposure — ``DLY = 50000`` in 10 MHz clock cycles).
@@ -312,8 +455,8 @@ Failure modes
        piezo positions during fly-scan
      - Two likely causes. **(a)** The FPGA-output-to-NV200D-TRG-IN
        cable mapping may be wrong. Documented mapping:
-       X → ``FPGA out2`` → ``32idMZ1:SG:GateDly-2_DLY``, Y →
-       ``FPGA out3`` → ``32idMZ1:SG:GateDly-3_DLY`` (see the *FPGA
+       X → ``FPGA out2`` → ``32idMZ2:SG:GateDly-2_DLY``, Y →
+       ``FPGA out3`` → ``32idMZ2:SG:GateDly-3_DLY`` (see the *FPGA
        trigger* field in the NV200D block of
        :doc:`../manual/manual_020`). Verify the physical coax runs
        at the softGlueZynq patch panel match. **(b)** The GateDly
